@@ -139,6 +139,13 @@ pub const ParseOptions = struct {
     /// dynamic parse / parseReader.
     ignore_unknown_fields: bool = false,
 
+    /// Decode-only. When true, an enum field accepts only a string naming
+    /// one of its tags; an integer is `error.TypeMismatch`, like any other
+    /// value that is not a string. When false, an integer is also accepted
+    /// as a tag value. Honored by parseInto / parseIntoReader / decode.
+    /// Ignored by dynamic parse / parseReader.
+    strict_enums: bool = false,
+
     /// Maximum array / inline-table nesting depth. Exceeding it returns
     /// `error.NestingTooDeep`. The default 128 is safe on any supported
     /// stack size. Raising it trades stack space for depth: each

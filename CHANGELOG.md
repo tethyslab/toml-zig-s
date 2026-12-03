@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ParseOptions.strict_enums`: when true, an enum field accepts only a
+  string naming one of its tags; an integer is `error.TypeMismatch`, like
+  any other value that is not a string.
+
+### Changed
+
+- Enum and tagged-union diagnostics list the accepted values instead of
+  naming the Zig type: "invalid value `x`, expected one of `a`, `b`".
+
 ## [0.7.0] - 2026-11-05
 
 ### Changed
