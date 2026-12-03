@@ -16,6 +16,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the table that lacks it (the root table has none). `parseInto` with
   `errors` records the span maps itself; `decode` uses the `spans` /
   `key_spans` maps passed in its options.
+- `ParseOptions.strict_enums`: when true, an enum field accepts only a
+  string naming one of its tags; an integer is `error.TypeMismatch`, like
+  any other value that is not a string.
 
 ### Changed
 
@@ -24,6 +27,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every missing required field and every field or array element that fails
   to decode gets a diagnostic, and the first error is returned. Without a
   sink decoding still stops at the first error.
+- Enum and tagged-union diagnostics list the accepted values instead of
+  naming the Zig type: "invalid value `x`, expected one of `a`, `b`".
 
 ### Fixed
 

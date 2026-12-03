@@ -470,7 +470,7 @@ fn decodeTaggedUnion(comptime T: type, arena: Allocator, value: Value, options: 
             return @unionInit(T, variant_name, payload);
         }
     }
-    try addDiag(arena, options, path, "invalid enum value `{s}` for {s}", .{ tag_value.string, @typeName(T) });
+    try addDiag(arena, options, path, "invalid value `{s}`, expected one of {s}", .{ tag_value.string, comptime variantList(T) });
     return error.InvalidEnumValue;
 }
 
@@ -478,18 +478,44 @@ fn decodeEnum(comptime T: type, value: Value, arena: Allocator, options: parser_
     switch (value) {
         .string => |s| {
             if (std.meta.stringToEnum(T, s)) |v| return v;
-            try addDiag(arena, options, path, "invalid enum value `{s}` for {s}", .{ s, @typeName(T) });
+            try addDiag(arena, options, path, "invalid value `{s}`, expected one of {s}", .{ s, comptime tagList(T) });
             return error.InvalidEnumValue;
         },
         .integer => |n| {
-            if (std.enums.fromInt(T, n)) |v| return v;
-            try addDiag(arena, options, path, "integer {d} is not a valid value of {s}", .{ n, @typeName(T) });
-            return error.InvalidEnumValue;
+            if (!options.strict_enums) {
+                if (std.enums.fromInt(T, n)) |v| return v;
+                try addDiag(arena, options, path, "integer {d} is not a tag value, expected one of {s}", .{ n, comptime tagList(T) });
+                return error.InvalidEnumValue;
+            }
         },
-        else => {
-            try addDiag(arena, options, path, "expected string or integer for enum {s}, got {s}", .{ @typeName(T), @tagName(value) });
-            return error.TypeMismatch;
-        },
+        else => {},
+    }
+    const expected = if (options.strict_enums) "string" else "string or integer";
+    try addDiag(arena, options, path, "expected {s}, got {s}", .{ expected, @tagName(value) });
+    return error.TypeMismatch;
+}
+
+/// The tags of the enum `T` for a diagnostic: "`a`, `b`, `c`". Not the
+/// type's name: a diagnostic is for the author of the TOML input.
+fn tagList(comptime T: type) []const u8 {
+    comptime {
+        var list: []const u8 = "";
+        for (std.meta.fieldNames(T), 0..) |name, i| {
+            list = list ++ (if (i == 0) "" else ", ") ++ "`" ++ name ++ "`";
+        }
+        return list;
+    }
+}
+
+/// The discriminator values of the tagged union `T`, as in its TOML input
+/// (renamed variants included), for a diagnostic: "`a`, `b`, `c`".
+fn variantList(comptime T: type) []const u8 {
+    comptime {
+        var list: []const u8 = "";
+        for (@typeInfo(T).@"union".field_names, 0..) |name, i| {
+            list = list ++ (if (i == 0) "" else ", ") ++ "`" ++ renamedKey(T, name) ++ "`";
+        }
+        return list;
     }
 }
 
@@ -718,6 +744,45 @@ test "decode enum from out-of-range integer is error" {
     const Level = enum(u8) { debug = 0, info = 1 };
     const Config = struct { level: Level };
     try testing.expectError(error.InvalidEnumValue, decode(Config, arena.allocator(), v, .{}));
+}
+
+test "decode: strict_enums rejects an integer for an enum, accepts a tag name" {
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Level = enum(u8) { debug = 0, info = 1, warn = 2, err = 3 };
+    const Config = struct { level: Level };
+
+    var errs: std.ArrayList(parser_mod.Diagnostic) = .empty;
+    const int = try parse(a, "level = 2\n", .{});
+    try testing.expectError(error.TypeMismatch, decode(Config, a, int, .{ .strict_enums = true, .errors = &errs }));
+    try testing.expectEqual(@as(usize, 1), errs.items.len);
+    try testing.expectEqualStrings("expected string, got integer", errs.items[0].message);
+    try testing.expectEqualStrings("level", errs.items[0].path.?);
+
+    const name = try parse(a, "level = \"warn\"\n", .{});
+    try testing.expectEqual(Level.warn, (try decode(Config, a, name, .{ .strict_enums = true })).level);
+}
+
+test "decode: enum diagnostics list the tags, not the type" {
+    var arena = ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Level = enum(u8) { debug = 0, info = 1 };
+    const Config = struct { level: Level };
+    const Case = struct { src: []const u8, err: DecodeError, message: []const u8 };
+    const cases = [_]Case{
+        .{ .src = "level = \"loud\"\n", .err = error.InvalidEnumValue, .message = "invalid value `loud`, expected one of `debug`, `info`" },
+        .{ .src = "level = 99\n", .err = error.InvalidEnumValue, .message = "integer 99 is not a tag value, expected one of `debug`, `info`" },
+        .{ .src = "level = 1.5\n", .err = error.TypeMismatch, .message = "expected string or integer, got float" },
+    };
+    for (cases) |case| {
+        var errs: std.ArrayList(parser_mod.Diagnostic) = .empty;
+        const v = try parse(a, case.src, .{});
+        try testing.expectError(case.err, decode(Config, a, v, .{ .errors = &errs }));
+        try testing.expectEqual(@as(usize, 1), errs.items.len);
+        try testing.expectEqualStrings(case.message, errs.items[0].message);
+    }
 }
 
 test "decode optional struct present" {
@@ -1259,7 +1324,7 @@ test "decode: tagged union errors report diagnostics" {
         const v = try parse(a, "[plugin]\nkind = \"xyz\"\nhost = \"localhost\"\n", .{});
         try testing.expectError(error.InvalidEnumValue, decode(Wrapper, a, v, .{ .errors = &errs }));
         try testing.expectEqual(@as(usize, 1), errs.items.len);
-        try testing.expect(std.mem.find(u8, errs.items[0].message, "invalid enum value `xyz`") != null);
+        try testing.expectEqualStrings("invalid value `xyz`, expected one of `http`", errs.items[0].message);
     }
 
     // Non-string discriminator.
@@ -2104,6 +2169,22 @@ test "streaming: unknown subtrees under ignore_unknown_fields still validate" {
     try testing.expectError(error.TomlParseError, toml_mod.parseInto(T, ar.allocator(), "a = 1\n[junk]\nk = 1979-13-99\n", .{ .ignore_unknown_fields = true }));
     // Unknown field without the opt-in errors.
     try testing.expectError(error.UnknownField, toml_mod.parseInto(T, ar.allocator(), "a = 1\nzzz = 2\n", .{}));
+}
+
+test "streaming: strict_enums applies to the single-pass path" {
+    const Level = enum(u8) { debug = 0, info = 1, warn = 2 };
+    const T = struct { level: Level };
+    var ar = ArenaAllocator.init(testing.allocator);
+    defer ar.deinit();
+    try testing.expectEqual(Level.warn, (try streamParseInto(T, ar.allocator(), "level = 2\n", .{})).level);
+    try testing.expectEqual(Level.info, (try streamParseInto(T, ar.allocator(), "level = \"info\"\n", .{ .strict_enums = true })).level);
+    // The single-pass path refuses the integer too: any error there sends
+    // parseInto to the tree path, which picks the canonical error.
+    if (streamParseInto(T, ar.allocator(), "level = 2\n", .{ .strict_enums = true })) |_| {
+        return error.TestUnexpectedResult;
+    } else |_| {}
+    const toml_mod = @import("toml.zig");
+    try testing.expectError(error.TypeMismatch, toml_mod.parseInto(T, ar.allocator(), "level = 2\n", .{ .strict_enums = true }));
 }
 
 test "streaming: datetime scalars and escaped strings decode" {

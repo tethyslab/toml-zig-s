@@ -114,10 +114,10 @@ const cfg = try toml.parseInto(Config, arena, src, .{});
 ```
 
 Supported types: `bool`, all int/float widths (overflow-checked), `[]const u8`,
-slices, fixed-size arrays, optionals, nested structs, enums (string or integer
-tag), `union(enum)` (tagged-union with the `toml_tag` annotation -- see below),
-`Date`/`Time`/`DateTime`. Embed a raw `toml.Value` to keep dynamic
-substructures.
+slices, fixed-size arrays, optionals, nested structs, enums (a tag name, or an
+integer tag value unless `.strict_enums = true`), `union(enum)` (tagged-union
+with the `toml_tag` annotation -- see below), `Date`/`Time`/`DateTime`. Embed a
+raw `toml.Value` to keep dynamic substructures.
 
 ### Annotation-driven decode and encode
 
